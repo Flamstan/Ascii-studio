@@ -1,5 +1,6 @@
 """Main application window."""
 
+import time
 from pathlib import Path
 from tkinter import filedialog, messagebox
 from typing import List, Optional
@@ -7,6 +8,7 @@ from typing import List, Optional
 import customtkinter as ctk
 
 from ascii_studio import __version__, config
+from ascii_studio.core.converter import AsciiResult, convert_image
 from ascii_studio.core.image_loader import ImageLoadError, LoadedImage, load_image
 from ascii_studio.ui import theme
 from ascii_studio.ui.ascii_panel import AsciiPanel
@@ -33,6 +35,7 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
 
         # Application state
         self.loaded_image: Optional[LoadedImage] = None
+        self.last_result: Optional[AsciiResult] = None
         self._last_dir = str(Path.home())
 
         self._build_layout()
@@ -144,28 +147,50 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         self.original_panel.show_image(loaded)
 
         w, h = loaded.info.original_size
-        message = f"Loaded {name} ({w} x {h})."
-        if loaded.info.was_downscaled:
-            ww, wh = loaded.info.working_size
-            message += f" Working copy scaled to {ww} x {wh}."
-        self.status.set_status(message)
+        scaled = ", scaled" if loaded.info.was_downscaled else ""
+        self._run_conversion(prefix=f"Loaded {name} ({w} x {h}{scaled}). ")
 
     def _on_clear_image(self) -> None:
         self.loaded_image = None
+        self.last_result = None
         self.original_panel.clear()
         self.ascii_panel.show_placeholder()
         self.status.set_status("Image cleared.")
+
+    # ----- conversion -----------------------------------------------------
+
+    def _run_conversion(self, prefix: str = "") -> None:
+        """Convert the loaded image using the current sidebar settings."""
+        if self.loaded_image is None:
+            self.status.set_status("Load an image first.", "warning")
+            return
+
+        settings = self.sidebar.get_settings()
+        self.status.set_status(f"{prefix}Converting...")
+        self.update_idletasks()
+
+        start = time.perf_counter()
+        try:
+            result = convert_image(self.loaded_image.image, settings)
+        except (ValueError, MemoryError) as exc:
+            self.status.set_status("Conversion failed.", "error")
+            messagebox.showerror("Conversion failed", str(exc))
+            return
+        elapsed_ms = (time.perf_counter() - start) * 1000
+
+        self.last_result = result
+        self.ascii_panel.set_result(result)
+        self.status.set_status(
+            f"{prefix}{result.columns} x {result.rows} chars · {result.charset} · {elapsed_ms:.0f} ms"
+        )
+
+    def _on_convert(self) -> None:
+        self._run_conversion()
 
     # ----- temporary handlers (replaced in later steps) -------------------
 
     def _on_export(self) -> None:
         self.status.set_status("Export arrives in Step 6.", "warning")
-
-    def _on_convert(self) -> None:
-        if self.loaded_image is None:
-            self.status.set_status("Load an image first.", "warning")
-            return
-        self.status.set_status("Conversion arrives in Step 4.", "warning")
 
     def _on_reset(self) -> None:
         self.sidebar.reset_defaults()

@@ -1,10 +1,12 @@
-"""Settings sidebar. Controls are visual only until Step 5."""
+"""Settings sidebar. Width and character set are live; the rest arrive in Step 5."""
 
 from typing import Callable
 
 import customtkinter as ctk
 
 from ascii_studio import config
+from ascii_studio.core.charsets import DEFAULT_CHARSET, charset_names
+from ascii_studio.core.converter import ConversionSettings
 from ascii_studio.ui import theme
 from ascii_studio.ui.widgets import (
     LabeledSlider,
@@ -13,12 +15,10 @@ from ascii_studio.ui.widgets import (
     section_label,
 )
 
-CHARACTER_SETS = ["Standard", "Detailed", "Blocks", "Minimal", "Binary"]
-
 DEFAULTS = {
     "width": 100,
     "density": 5,
-    "charset": "Standard",
+    "charset": DEFAULT_CHARSET,
     "brightness": 0,
     "contrast": 0,
     "invert": False,
@@ -95,7 +95,7 @@ class Sidebar(ctk.CTkFrame):
         self._add_section("Character set")
         self.charset_menu = ctk.CTkOptionMenu(
             self._scroll,
-            values=CHARACTER_SETS,
+            values=charset_names(),
             font=theme.mono(12),
             dropdown_font=theme.mono(12),
             fg_color=theme.SURFACE_ALT,
@@ -164,6 +164,13 @@ class Sidebar(ctk.CTkFrame):
         secondary_button(footer, "RESET", on_reset).grid(row=1, column=0, sticky="ew", pady=(8, 0))
 
     # ----- public API -----------------------------------------------------
+
+    def get_settings(self) -> ConversionSettings:
+        """Read the current controls into a settings object for the converter."""
+        return ConversionSettings(
+            width=int(round(self.width_slider.get())),
+            charset=self.charset_menu.get(),
+        )
 
     def reset_defaults(self) -> None:
         """Restore every control to its default value."""

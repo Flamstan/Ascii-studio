@@ -26,3 +26,18 @@ MAX_WORKING_DIMENSION = 2048
 
 # Colour that transparent pixels are flattened onto (RGB)
 TRANSPARENCY_BACKGROUND = (0, 0, 0)
+
+# --- ASCII conversion -------------------------------------------------------
+
+# Width / height of one character cell. Monospace glyphs are roughly twice as
+# tall as they are wide, so 0.5 keeps the output proportions correct. If the
+# preview looks stretched or squashed with your font, tune this (0.45 - 0.55).
+CHAR_ASPECT_RATIO = 0.5
+
+# Safety limit on the output width (the sidebar slider stops at 300)
+MAX_OUTPUT_COLUMNS = 1000
+
+# --- ASCII preview ----------------------------------------------------------
+PREVIEW_FONT_DEFAULT = 9
+PREVIEW_FONT_MIN = 4
+PREVIEW_FONT_MAX = 24
