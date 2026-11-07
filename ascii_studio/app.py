@@ -1,6 +1,8 @@
 """Main application window."""
 
 import time
+import tkinter as tk
+import traceback
 from pathlib import Path
 from tkinter import filedialog, messagebox
 from typing import List, Optional
@@ -9,10 +11,17 @@ import customtkinter as ctk
 
 from ascii_studio import __version__, config
 from ascii_studio.core.converter import AsciiResult, convert_image
+from ascii_studio.core.exporter import (
+    ExportError,
+    render_png,
+    save_png,
+    save_txt,
+)
 from ascii_studio.core.image_loader import ImageLoadError, LoadedImage, load_image
 from ascii_studio.ui import theme
 from ascii_studio.ui.ascii_panel import AsciiPanel
 from ascii_studio.ui.dnd import DnDMixin, enable_file_drop
+from ascii_studio.ui.export_dialog import ExportDialog
 from ascii_studio.ui.header import Header
 from ascii_studio.ui.image_panel import OriginalPanel
 from ascii_studio.ui.sidebar import Sidebar
@@ -37,6 +46,7 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         self.loaded_image: Optional[LoadedImage] = None
         self.last_result: Optional[AsciiResult] = None
         self._last_dir = str(Path.home())
+        self._last_export_dir: Optional[str] = None
         self._live_job: Optional[str] = None  # pending debounced re-conversion
 
         self._build_layout()
@@ -103,6 +113,10 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
             on_convert=self._on_convert,
             on_reset=self._on_reset,
             on_change=self._on_settings_changed,
+            on_copy=self._on_copy,
+            on_save_txt=self._on_save_txt,
+            on_save_png=self._on_save_png,
+            on_new_image=self._on_new_image,
         )
         self.sidebar.grid(row=0, column=1, sticky="nsew")
 
@@ -165,6 +179,18 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         self.ascii_panel.show_placeholder()
         self.status.set_status("Image cleared.")
 
+    def _on_new_image(self) -> None:
+        """Reset everything to a fresh state, then ask for another image."""
+        self._cancel_live_update()
+        self.loaded_image = None
+        self.last_result = None
+        self.original_panel.clear()
+        self.sidebar.reset_defaults()
+        self.ascii_panel.set_theme(False)
+        self.ascii_panel.show_placeholder()
+        self.status.set_status("Reset. Choose another image.")
+        self._on_open()
+
     # ----- conversion -----------------------------------------------------
 
     def _run_conversion(self, prefix: str = "") -> None:
@@ -183,8 +209,10 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
             self.last_result = result
             self.ascii_panel.set_result(result)
         except Exception as exc:  # noqa: BLE001 - show any failure instead of hiding it
-            import traceback
             traceback.print_exc()
+            self.status.set_status("Conversion failed.", "error")
+            messagebox.showerror("Conversion failed", str(exc))
+            return
         elapsed_ms = (time.perf_counter() - start) * 1000
 
         mode = "colour" if settings.colour else "mono"
@@ -204,6 +232,12 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
             self.after_cancel(self._live_job)
             self._live_job = None
 
+    def _flush_pending_update(self) -> None:
+        """Run a pending debounced conversion now, so exports are never stale."""
+        if self._live_job is not None:
+            self._cancel_live_update()
+            self._run_conversion()
+
     def _on_settings_changed(self) -> None:
         """Called by the sidebar whenever a control changes.
 
@@ -222,8 +256,6 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         self._live_job = None
         self._run_conversion()
 
-    # ----- handlers -------------------------------------------------------
-
     def _on_reset(self) -> None:
         self._cancel_live_update()
         self.sidebar.reset_defaults()
@@ -233,10 +265,124 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         else:
             self._run_conversion(prefix="Settings reset. ")
 
-    # ----- temporary handlers (replaced in later steps) -------------------
+    # ----- export ---------------------------------------------------------
+
+    def _require_result(self) -> Optional[AsciiResult]:
+        """The current conversion, or None (with a status message) if there isn't one."""
+        self._flush_pending_update()
+        if self.last_result is None or not self.last_result.text:
+            self.status.set_status("Nothing to export yet. Load an image first.", "warning")
+            return None
+        return self.last_result
+
+    def _export_dir(self) -> str:
+        return self._last_export_dir or self._last_dir
+
+    def _default_export_name(self, extension: str) -> str:
+        stem = self.loaded_image.info.path.stem if self.loaded_image else "ascii"
+        return f"{stem}_ascii{extension}"
 
     def _on_export(self) -> None:
-        self.status.set_status("Export arrives in Step 6.", "warning")
+        """Header [ Export ] button: pop up a small menu at the pointer."""
+        menu = tk.Menu(
+            self,
+            tearoff=0,
+            bg=theme.SURFACE,
+            fg=theme.TEXT,
+            activebackground=theme.ACCENT_DIM,
+            activeforeground=theme.BG,
+            bd=0,
+            font=theme.mono(12),
+        )
+        menu.add_command(label="Copy to clipboard", command=self._on_copy)
+        menu.add_command(label="Save as TXT...", command=self._on_save_txt)
+        menu.add_command(label="Save as PNG...", command=self._on_save_png)
+        try:
+            menu.tk_popup(self.winfo_pointerx(), self.winfo_pointery())
+        finally:
+            menu.grab_release()
+
+    def _on_copy(self) -> None:
+        result = self._require_result()
+        if result is None:
+            return
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(result.text)
+            self.update()  # lets the system take ownership of the clipboard
+        except tk.TclError as exc:
+            self.status.set_status("Could not copy to the clipboard.", "error")
+            messagebox.showerror("Copy failed", str(exc))
+            return
+        self.status.set_status(
+            f"Copied {result.columns} x {result.rows} chars ({len(result.text):,} characters) "
+            "to the clipboard."
+        )
+
+    def _on_save_txt(self) -> None:
+        result = self._require_result()
+        if result is None:
+            return
+        path = filedialog.asksaveasfilename(
+            title="Save ASCII as text",
+            defaultextension=".txt",
+            filetypes=[("Text file", "*.txt")],
+            initialdir=self._export_dir(),
+            initialfile=self._default_export_name(".txt"),
+        )
+        if not path:
+            return
+        try:
+            save_txt(result.text, path)
+        except ExportError as exc:
+            self.status.set_status("Could not save the text file.", "error")
+            messagebox.showerror("Export failed", str(exc))
+            return
+        self._last_export_dir = str(Path(path).parent)
+        self.status.set_status(f"Saved {Path(path).name}")
+
+    def _on_save_png(self) -> None:
+        result = self._require_result()
+        if result is None:
+            return
+
+        dialog = ExportDialog(self, result)
+        self.wait_window(dialog)
+        options = dialog.options
+        if options is None:
+            self.status.set_status("PNG export cancelled.")
+            return
+
+        path = filedialog.asksaveasfilename(
+            title="Save ASCII as PNG",
+            defaultextension=".png",
+            filetypes=[("PNG image", "*.png")],
+            initialdir=self._export_dir(),
+            initialfile=self._default_export_name(".png"),
+        )
+        if not path:
+            self.status.set_status("PNG export cancelled.")
+            return
+
+        self.status.set_status("Rendering PNG...")
+        self.update_idletasks()
+        try:
+            image = render_png(result, options)
+            save_png(image, path)
+        except ExportError as exc:
+            self.status.set_status("PNG export failed.", "error")
+            messagebox.showerror("Export failed", str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001
+            traceback.print_exc()
+            self.status.set_status("PNG export failed.", "error")
+            messagebox.showerror("Export failed", str(exc))
+            return
+
+        self._last_export_dir = str(Path(path).parent)
+        self.status.set_status(f"Saved {Path(path).name} ({image.width} x {image.height} px)")
+
+    # ----- about ----------------------------------------------------------
 
     def _on_about(self) -> None:
         messagebox.showinfo(

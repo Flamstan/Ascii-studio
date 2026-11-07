@@ -49,6 +49,22 @@ def secondary_button(master, text: str, command: Optional[Callable] = None, **kw
         **kw,
     )
 
+def small_button(master, text: str, command: Optional[Callable] = None, **kw) -> ctk.CTkButton:
+    """Compact outlined button for dense button rows."""
+    return ctk.CTkButton(
+        master,
+        text=text,
+        command=command,
+        font=theme.mono(11, "bold"),
+        fg_color="transparent",
+        hover_color=theme.SURFACE,
+        text_color=theme.ACCENT,
+        border_color=theme.ACCENT_DIM,
+        border_width=1,
+        corner_radius=4,
+        height=30,
+        **kw,
+    )
 
 class LabeledSlider(ctk.CTkFrame):
     """A slider with a caption on the left and the live value on the right."""

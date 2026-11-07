@@ -54,3 +54,11 @@ LIVE_UPDATE_DELAY_MS = 150
 PREVIEW_FONT_DEFAULT = 9
 PREVIEW_FONT_MIN = 4
 PREVIEW_FONT_MAX = 24
+
+# --- Export -----------------------------------------------------------------
+PNG_FONT_DEFAULT = 14
+PNG_FONT_MIN = 8
+PNG_FONT_MAX = 40
+
+# Refuse PNGs larger than this many pixels (RGB uses 3 bytes per pixel).
+MAX_PNG_PIXELS = 80_000_000

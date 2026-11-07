@@ -11,8 +11,8 @@ from ascii_studio.ui import theme
 from ascii_studio.ui.widgets import (
     LabeledSlider,
     primary_button,
-    secondary_button,
     section_label,
+    small_button,
 )
 
 DEFAULTS = {
@@ -34,6 +34,10 @@ class Sidebar(ctk.CTkFrame):
         on_convert: Callable[[], None],
         on_reset: Callable[[], None],
         on_change: Callable[[], None],
+        on_copy: Callable[[], None],
+        on_save_txt: Callable[[], None],
+        on_save_png: Callable[[], None],
+        on_new_image: Callable[[], None],
     ) -> None:
         super().__init__(
             master,
@@ -69,7 +73,9 @@ class Sidebar(ctk.CTkFrame):
 
         self._row = 0
         self._build_controls()
-        self._build_footer(on_convert, on_reset)
+        self._build_footer(
+            on_convert, on_reset, on_copy, on_save_txt, on_save_png, on_new_image
+        )
 
     # ----- layout helpers -------------------------------------------------
 
@@ -172,13 +178,28 @@ class Sidebar(ctk.CTkFrame):
         seg.set(default)
         return seg
 
-    def _build_footer(self, on_convert, on_reset) -> None:
+    def _build_footer(
+        self, on_convert, on_reset, on_copy, on_save_txt, on_save_png, on_new_image
+    ) -> None:
         footer = ctk.CTkFrame(self, fg_color="transparent")
         footer.grid(row=2, column=0, sticky="ew", padx=14, pady=(6, 14))
         footer.grid_columnconfigure(0, weight=1)
 
         primary_button(footer, "CONVERT", on_convert).grid(row=0, column=0, sticky="ew")
-        secondary_button(footer, "RESET", on_reset).grid(row=1, column=0, sticky="ew", pady=(8, 0))
+
+        def button_row(row: int, buttons) -> None:
+            frame = ctk.CTkFrame(footer, fg_color="transparent")
+            frame.grid(row=row, column=0, sticky="ew", pady=(8, 0))
+            last = len(buttons) - 1
+            frame.grid_columnconfigure(tuple(range(len(buttons))), weight=1, uniform="row")
+            for col, (text, command) in enumerate(buttons):
+                small_button(frame, text, command).grid(
+                    row=0, column=col, sticky="ew",
+                    padx=(0 if col == 0 else 3, 0 if col == last else 3),
+                )
+
+        button_row(1, (("COPY", on_copy), ("TXT", on_save_txt), ("PNG", on_save_png)))
+        button_row(2, (("RESET", on_reset), ("NEW IMAGE", on_new_image)))
 
     # ----- public API -----------------------------------------------------
 
