@@ -1,3 +1,4 @@
+
 """Main application window."""
 
 import time
@@ -50,6 +51,7 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         self._live_job: Optional[str] = None  # pending debounced re-conversion
 
         self._build_layout()
+        self._apply_output_colours()
 
         self._dnd_enabled = enable_file_drop(
             self,
@@ -113,6 +115,7 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
             on_convert=self._on_convert,
             on_reset=self._on_reset,
             on_change=self._on_settings_changed,
+            on_colours_change=self._apply_output_colours,
             on_copy=self._on_copy,
             on_save_txt=self._on_save_txt,
             on_save_png=self._on_save_png,
@@ -138,7 +141,7 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
             initialdir=self._last_dir,
             filetypes=[("Image files", self._dialog_patterns())],
         )
-        if path:  # empty string / empty tuple means the dialog was cancelled
+        if path:
             self._load_path(path)
 
     def _on_files_dropped(self, paths: List[str]) -> None:
@@ -153,7 +156,7 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
     def _load_path(self, path: str) -> None:
         name = Path(path).name
         self.status.set_status(f"Loading {name}...")
-        self.update_idletasks()  # make the message visible before loading
+        self.update_idletasks()
 
         try:
             loaded = load_image(path)
@@ -186,12 +189,17 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         self.last_result = None
         self.original_panel.clear()
         self.sidebar.reset_defaults()
-        self.ascii_panel.set_theme(False)
+        self._apply_output_colours()
         self.ascii_panel.show_placeholder()
         self.status.set_status("Reset. Choose another image.")
         self._on_open()
 
     # ----- conversion -----------------------------------------------------
+
+    def _apply_output_colours(self) -> None:
+        """Push the sidebar's background/text colours to the preview, instantly."""
+        background, text = self.sidebar.get_output_colours()
+        self.ascii_panel.set_colours(background, text)
 
     def _run_conversion(self, prefix: str = "") -> None:
         """Convert the loaded image using the current sidebar settings."""
@@ -207,6 +215,7 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         try:
             result = convert_image(self.loaded_image.image, settings)
             self.last_result = result
+            self._apply_output_colours()
             self.ascii_panel.set_result(result)
         except Exception as exc:  # noqa: BLE001 - show any failure instead of hiding it
             traceback.print_exc()
@@ -245,8 +254,7 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         every single step.
         """
         if self.loaded_image is None:
-            # Nothing to convert, but the preview colours can still follow the theme
-            self.ascii_panel.set_theme(self.sidebar.get_settings().light_theme)
+            self._apply_output_colours()
             return
 
         self._cancel_live_update()
@@ -260,7 +268,7 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         self._cancel_live_update()
         self.sidebar.reset_defaults()
         if self.loaded_image is None:
-            self.ascii_panel.set_theme(False)
+            self._apply_output_colours()
             self.status.set_status("Settings reset to defaults.")
         else:
             self._run_conversion(prefix="Settings reset. ")
@@ -309,7 +317,7 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         try:
             self.clipboard_clear()
             self.clipboard_append(result.text)
-            self.update()  # lets the system take ownership of the clipboard
+            self.update()
         except tk.TclError as exc:
             self.status.set_status("Could not copy to the clipboard.", "error")
             messagebox.showerror("Copy failed", str(exc))
@@ -346,7 +354,8 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         if result is None:
             return
 
-        dialog = ExportDialog(self, result)
+        background, text = self.sidebar.get_output_colours()
+        dialog = ExportDialog(self, result, background, text)
         self.wait_window(dialog)
         options = dialog.options
         if options is None:

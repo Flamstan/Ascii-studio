@@ -1,12 +1,15 @@
-"""Settings sidebar. Every control reports changes through ``on_change``."""
+"""Settings sidebar. Every control reports changes through ``on_change``;
+colour edits report through ``on_colours_change`` (no re-conversion needed)."""
 
-from typing import Callable
+from tkinter import colorchooser
+from typing import Callable, Tuple
 
 import customtkinter as ctk
 
 from ascii_studio import config
 from ascii_studio.core.charsets import DEFAULT_CHARSET, charset_names
 from ascii_studio.core.converter import ConversionSettings
+from ascii_studio.core.exporter import parse_colour, to_hex
 from ascii_studio.ui import theme
 from ascii_studio.ui.widgets import (
     LabeledSlider,
@@ -14,6 +17,16 @@ from ascii_studio.ui.widgets import (
     section_label,
     small_button,
 )
+
+# name -> (background, text)
+PRESETS = {
+    "Terminal green": ("#0d140d", "#33ff66"),
+    "White on black": ("#000000", "#ffffff"),
+    "Black on white": ("#ffffff", "#000000"),
+    "Amber": ("#1a1000", "#ffb000"),
+    "Paper": (theme.LIGHT_BG, theme.LIGHT_TEXT),
+}
+CUSTOM = "Custom"
 
 DEFAULTS = {
     "width": 100,
@@ -24,7 +37,88 @@ DEFAULTS = {
     "invert": False,
     "theme": "Dark",
     "colour": "Mono",
+    "preset": "Terminal green",
 }
+
+
+class ColourRow(ctk.CTkFrame):
+    """Label + clickable swatch + hex entry. Calls ``command`` on every valid edit."""
+
+    def __init__(self, master, label: str, value: str, command: Callable[[], None]) -> None:
+        super().__init__(master, fg_color="transparent")
+        self._command = command
+        self._value = value
+        self._silent = False
+        self.grid_columnconfigure(2, weight=1)
+
+        ctk.CTkLabel(
+            self, text=label, width=78, anchor="w",
+            font=theme.mono(12), text_color=theme.TEXT,
+        ).grid(row=0, column=0)
+
+        self._swatch = ctk.CTkButton(
+            self,
+            text="",
+            width=30,
+            height=28,
+            corner_radius=4,
+            border_width=1,
+            border_color=theme.ACCENT_DIM,
+            fg_color=value,
+            hover_color=value,
+            command=self._pick,
+        )
+        self._swatch.grid(row=0, column=1, padx=(0, 8))
+
+        self._var = ctk.StringVar(value=value)
+        self._entry = ctk.CTkEntry(
+            self,
+            textvariable=self._var,
+            height=28,
+            font=theme.mono(12),
+            fg_color=theme.SURFACE_ALT,
+            border_color=theme.BORDER,
+            text_color=theme.TEXT,
+        )
+        self._entry.grid(row=0, column=2, sticky="ew")
+        self._var.trace_add("write", lambda *_: self._on_edit())
+
+    @property
+    def value(self) -> str:
+        """The last valid colour as '#rrggbb'."""
+        return self._value
+
+    def set(self, value: str) -> None:
+        """Change the colour without notifying ``command``."""
+        self._silent = True
+        try:
+            self._var.set(value)
+        finally:
+            self._silent = False
+        self._show(value)
+
+    def _show(self, value: str) -> None:
+        self._value = value
+        self._swatch.configure(fg_color=value, hover_color=value)
+        self._entry.configure(border_color=theme.BORDER)
+
+    def _on_edit(self) -> None:
+        if self._silent:
+            return
+        try:
+            value = to_hex(parse_colour(self._var.get()))
+        except ValueError:
+            self._entry.configure(border_color=theme.ERROR)  # keep the last valid colour
+            return
+        self._show(value)
+        self._command()
+
+    def _pick(self) -> None:
+        _rgb, chosen = colorchooser.askcolor(
+            color=self._value, parent=self.winfo_toplevel(), title="Choose colour"
+        )
+        if chosen:
+            self._var.set(chosen)  # triggers _on_edit
 
 
 class Sidebar(ctk.CTkFrame):
@@ -34,6 +128,7 @@ class Sidebar(ctk.CTkFrame):
         on_convert: Callable[[], None],
         on_reset: Callable[[], None],
         on_change: Callable[[], None],
+        on_colours_change: Callable[[], None],
         on_copy: Callable[[], None],
         on_save_txt: Callable[[], None],
         on_save_png: Callable[[], None],
@@ -48,6 +143,7 @@ class Sidebar(ctk.CTkFrame):
             corner_radius=6,
         )
         self._on_change = on_change
+        self._on_colours_change = on_colours_change
 
         # Keep the fixed width regardless of the content's requested size
         self.grid_propagate(False)
@@ -87,7 +183,7 @@ class Sidebar(ctk.CTkFrame):
         self._add(section_label(self._scroll, title), pady=(10, 8))
 
     def _changed(self, *_args) -> None:
-        """Single entry point for every control's change callback."""
+        """Change callback for controls that affect the conversion."""
         self._on_change()
 
     # ----- controls -------------------------------------------------------
@@ -111,21 +207,7 @@ class Sidebar(ctk.CTkFrame):
 
         # Character set
         self._add_section("Character set")
-        self.charset_menu = ctk.CTkOptionMenu(
-            self._scroll,
-            values=charset_names(),
-            command=self._changed,
-            font=theme.mono(12),
-            dropdown_font=theme.mono(12),
-            fg_color=theme.SURFACE_ALT,
-            button_color=theme.BORDER,
-            button_hover_color=theme.ACCENT_DIM,
-            dropdown_fg_color=theme.SURFACE,
-            dropdown_hover_color=theme.BORDER,
-            dropdown_text_color=theme.TEXT,
-            text_color=theme.TEXT,
-            corner_radius=4,
-        )
+        self.charset_menu = self._option_menu(charset_names(), self._changed)
         self.charset_menu.set(DEFAULTS["charset"])
         self._add(self.charset_menu)
 
@@ -156,16 +238,47 @@ class Sidebar(ctk.CTkFrame):
 
         # Appearance
         self._add_section("Appearance")
-        self.theme_selector = self._segmented(["Dark", "Light"], DEFAULTS["theme"])
+        self.theme_selector = self._segmented(
+            ["Dark", "Light"], DEFAULTS["theme"], self._on_theme_changed
+        )
         self._add(self.theme_selector, pady=(0, 8))
-        self.colour_selector = self._segmented(["Mono", "Colour"], DEFAULTS["colour"])
-        self._add(self.colour_selector)
+        self.colour_selector = self._segmented(
+            ["Mono", "Colour"], DEFAULTS["colour"], self._on_colour_mode_changed
+        )
+        self._add(self.colour_selector, pady=(0, 12))
 
-    def _segmented(self, values: list, default: str) -> ctk.CTkSegmentedButton:
+        self.preset_menu = self._option_menu(list(PRESETS) + [CUSTOM], self._on_preset)
+        self.preset_menu.set(DEFAULTS["preset"])
+        self._add(self.preset_menu, pady=(0, 8))
+
+        bg, fg = PRESETS[DEFAULTS["preset"]]
+        self.bg_row = ColourRow(self._scroll, "Background", bg, self._on_colour_edit)
+        self._add(self.bg_row, pady=(0, 8))
+        self.fg_row = ColourRow(self._scroll, "Text", fg, self._on_colour_edit)
+        self._add(self.fg_row)
+
+    def _option_menu(self, values: list, command) -> ctk.CTkOptionMenu:
+        return ctk.CTkOptionMenu(
+            self._scroll,
+            values=values,
+            command=command,
+            font=theme.mono(12),
+            dropdown_font=theme.mono(12),
+            fg_color=theme.SURFACE_ALT,
+            button_color=theme.BORDER,
+            button_hover_color=theme.ACCENT_DIM,
+            dropdown_fg_color=theme.SURFACE,
+            dropdown_hover_color=theme.BORDER,
+            dropdown_text_color=theme.TEXT,
+            text_color=theme.TEXT,
+            corner_radius=4,
+        )
+
+    def _segmented(self, values: list, default: str, command) -> ctk.CTkSegmentedButton:
         seg = ctk.CTkSegmentedButton(
             self._scroll,
             values=values,
-            command=self._changed,
+            command=command,
             font=theme.mono(12),
             fg_color=theme.SURFACE_ALT,
             selected_color=theme.ACCENT_DIM,
@@ -201,7 +314,47 @@ class Sidebar(ctk.CTkFrame):
         button_row(1, (("COPY", on_copy), ("TXT", on_save_txt), ("PNG", on_save_png)))
         button_row(2, (("RESET", on_reset), ("NEW IMAGE", on_new_image)))
 
+    # ----- appearance handlers --------------------------------------------
+
+    def _apply_preset(self, name: str) -> None:
+        """Set the preset menu and both colour fields, without notifying."""
+        self.preset_menu.set(name)
+        if name in PRESETS:
+            bg, fg = PRESETS[name]
+            self.bg_row.set(bg)
+            self.fg_row.set(fg)
+
+    def _on_preset(self, name: str) -> None:
+        if name not in PRESETS:
+            return
+        self._apply_preset(name)
+        self._on_colours_change()
+
+    def _on_colour_edit(self) -> None:
+        self.preset_menu.set(CUSTOM)
+        self._on_colours_change()
+
+    def _on_theme_changed(self, value: str) -> None:
+        """Light/Dark flips the ramp (via on_change) and resets to a matching preset."""
+        self._apply_preset("Paper" if value == "Light" else "Terminal green")
+        self._changed()
+
+    def _on_colour_mode_changed(self, value: str) -> None:
+        self._update_text_row()
+        self._changed()
+
+    def _update_text_row(self) -> None:
+        """In colour mode characters use the image's colours, so hide the Text field."""
+        if self.colour_selector.get() == "Colour":
+            self.fg_row.grid_remove()
+        else:
+            self.fg_row.grid()
+
     # ----- public API -----------------------------------------------------
+
+    def get_output_colours(self) -> Tuple[str, str]:
+        """(background, text) as '#rrggbb' strings."""
+        return self.bg_row.value, self.fg_row.value
 
     def get_settings(self) -> ConversionSettings:
         """Read the current controls into a settings object for the converter."""
@@ -217,7 +370,7 @@ class Sidebar(ctk.CTkFrame):
         )
 
     def reset_defaults(self) -> None:
-        """Restore every control to its default value (does not fire on_change)."""
+        """Restore every control to its default value (does not fire callbacks)."""
         self.width_slider.set(DEFAULTS["width"])
         self.density_slider.set(DEFAULTS["density"])
         self.charset_menu.set(DEFAULTS["charset"])
@@ -229,3 +382,5 @@ class Sidebar(ctk.CTkFrame):
             self.invert_switch.deselect()
         self.theme_selector.set(DEFAULTS["theme"])
         self.colour_selector.set(DEFAULTS["colour"])
+        self._apply_preset(DEFAULTS["preset"])
+        self._update_text_row()
