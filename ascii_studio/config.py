@@ -17,5 +17,12 @@ STATUSBAR_HEIGHT = 28
 APPEARANCE_MODE = "dark"
 COLOR_THEME = "green"
 
-# Supported input formats (used from Step 3)
+# Supported input formats
 SUPPORTED_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
+
+# Images larger than this (longest side, in px) are downscaled after loading.
+# The original dimensions are still reported to the user.
+MAX_WORKING_DIMENSION = 2048
+
+# Colour that transparent pixels are flattened onto (RGB)
+TRANSPARENCY_BACKGROUND = (0, 0, 0)
