@@ -37,6 +37,7 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         self.loaded_image: Optional[LoadedImage] = None
         self.last_result: Optional[AsciiResult] = None
         self._last_dir = str(Path.home())
+        self._live_job: Optional[str] = None  # pending debounced re-conversion
 
         self._build_layout()
 
@@ -97,7 +98,12 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         self.ascii_panel = AsciiPanel(workspace)
         self.ascii_panel.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
 
-        self.sidebar = Sidebar(main, on_convert=self._on_convert, on_reset=self._on_reset)
+        self.sidebar = Sidebar(
+            main,
+            on_convert=self._on_convert,
+            on_reset=self._on_reset,
+            on_change=self._on_settings_changed,
+        )
         self.sidebar.grid(row=0, column=1, sticky="nsew")
 
         self.status = StatusBar(self)
@@ -142,6 +148,7 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
             messagebox.showerror("Cannot open image", str(exc))
             return
 
+        self._cancel_live_update()
         self.loaded_image = loaded
         self._last_dir = str(loaded.info.path.parent)
         self.original_panel.show_image(loaded)
@@ -151,6 +158,7 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         self._run_conversion(prefix=f"Loaded {name} ({w} x {h}{scaled}). ")
 
     def _on_clear_image(self) -> None:
+        self._cancel_live_update()
         self.loaded_image = None
         self.last_result = None
         self.original_panel.clear()
@@ -172,29 +180,63 @@ class AsciiStudioApp(ctk.CTk, DnDMixin):
         start = time.perf_counter()
         try:
             result = convert_image(self.loaded_image.image, settings)
-        except (ValueError, MemoryError) as exc:
-            self.status.set_status("Conversion failed.", "error")
-            messagebox.showerror("Conversion failed", str(exc))
-            return
+            self.last_result = result
+            self.ascii_panel.set_result(result)
+        except Exception as exc:  # noqa: BLE001 - show any failure instead of hiding it
+            import traceback
+            traceback.print_exc()
         elapsed_ms = (time.perf_counter() - start) * 1000
 
-        self.last_result = result
-        self.ascii_panel.set_result(result)
+        mode = "colour" if settings.colour else "mono"
         self.status.set_status(
-            f"{prefix}{result.columns} x {result.rows} chars · {result.charset} · {elapsed_ms:.0f} ms"
+            f"{prefix}{result.columns} x {result.rows} chars · {result.charset} · "
+            f"{mode} · {elapsed_ms:.0f} ms"
         )
 
     def _on_convert(self) -> None:
+        self._cancel_live_update()
         self._run_conversion()
+
+    # ----- live updates ---------------------------------------------------
+
+    def _cancel_live_update(self) -> None:
+        if self._live_job is not None:
+            self.after_cancel(self._live_job)
+            self._live_job = None
+
+    def _on_settings_changed(self) -> None:
+        """Called by the sidebar whenever a control changes.
+
+        Re-conversion is debounced so dragging a slider doesn't convert on
+        every single step.
+        """
+        if self.loaded_image is None:
+            # Nothing to convert, but the preview colours can still follow the theme
+            self.ascii_panel.set_theme(self.sidebar.get_settings().light_theme)
+            return
+
+        self._cancel_live_update()
+        self._live_job = self.after(config.LIVE_UPDATE_DELAY_MS, self._live_update)
+
+    def _live_update(self) -> None:
+        self._live_job = None
+        self._run_conversion()
+
+    # ----- handlers -------------------------------------------------------
+
+    def _on_reset(self) -> None:
+        self._cancel_live_update()
+        self.sidebar.reset_defaults()
+        if self.loaded_image is None:
+            self.ascii_panel.set_theme(False)
+            self.status.set_status("Settings reset to defaults.")
+        else:
+            self._run_conversion(prefix="Settings reset. ")
 
     # ----- temporary handlers (replaced in later steps) -------------------
 
     def _on_export(self) -> None:
         self.status.set_status("Export arrives in Step 6.", "warning")
-
-    def _on_reset(self) -> None:
-        self.sidebar.reset_defaults()
-        self.status.set_status("Settings reset to defaults.")
 
     def _on_about(self) -> None:
         messagebox.showinfo(

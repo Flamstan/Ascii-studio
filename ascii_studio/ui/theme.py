@@ -15,6 +15,10 @@ TEXT_MUTED = "#6b8f72"
 WARNING = "#ffcc33"
 ERROR = "#ff5555"
 
+# ASCII output on a light background ("paper" theme)
+LIGHT_BG = "#f2f0e6"
+LIGHT_TEXT = "#16210f"
+
 if sys.platform.startswith("win"):
     MONO_FAMILY = "Consolas"
 elif sys.platform == "darwin":

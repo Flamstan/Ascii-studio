@@ -37,6 +37,19 @@ CHAR_ASPECT_RATIO = 0.5
 # Safety limit on the output width (the sidebar slider stops at 300)
 MAX_OUTPUT_COLUMNS = 1000
 
+# Density: number of ramp levels in use, from "sparsest + densest only" (1)
+# up to the full character ramp (10).
+DENSITY_MIN = 1
+DENSITY_MAX = 10
+
+# Brightness / contrast sliders run from -TONE_RANGE to +TONE_RANGE.
+TONE_RANGE = 100
+
+# --- Live updates -----------------------------------------------------------
+
+# Wait this long after the last control change before re-converting.
+LIVE_UPDATE_DELAY_MS = 150
+
 # --- ASCII preview ----------------------------------------------------------
 PREVIEW_FONT_DEFAULT = 9
 PREVIEW_FONT_MIN = 4

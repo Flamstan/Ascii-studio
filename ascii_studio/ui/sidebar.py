@@ -1,4 +1,4 @@
-"""Settings sidebar. Width and character set are live; the rest arrive in Step 5."""
+"""Settings sidebar. Every control reports changes through ``on_change``."""
 
 from typing import Callable
 
@@ -17,7 +17,7 @@ from ascii_studio.ui.widgets import (
 
 DEFAULTS = {
     "width": 100,
-    "density": 5,
+    "density": config.DENSITY_MAX,  # full ramp
     "charset": DEFAULT_CHARSET,
     "brightness": 0,
     "contrast": 0,
@@ -33,6 +33,7 @@ class Sidebar(ctk.CTkFrame):
         master,
         on_convert: Callable[[], None],
         on_reset: Callable[[], None],
+        on_change: Callable[[], None],
     ) -> None:
         super().__init__(
             master,
@@ -42,6 +43,8 @@ class Sidebar(ctk.CTkFrame):
             border_width=1,
             corner_radius=6,
         )
+        self._on_change = on_change
+
         # Keep the fixed width regardless of the content's requested size
         self.grid_propagate(False)
         self.grid_columnconfigure(0, weight=1)
@@ -77,17 +80,26 @@ class Sidebar(ctk.CTkFrame):
     def _add_section(self, title: str) -> None:
         self._add(section_label(self._scroll, title), pady=(10, 8))
 
+    def _changed(self, *_args) -> None:
+        """Single entry point for every control's change callback."""
+        self._on_change()
+
     # ----- controls -------------------------------------------------------
 
     def _build_controls(self) -> None:
+        tone = config.TONE_RANGE
+
         # Output
         self._add_section("Output")
         self.width_slider = LabeledSlider(
-            self._scroll, "Width", 20, 300, DEFAULTS["width"], steps=280, fmt="{:.0f} ch"
+            self._scroll, "Width", 20, 300, DEFAULTS["width"],
+            steps=280, fmt="{:.0f} ch", command=self._changed,
         )
         self._add(self.width_slider)
         self.density_slider = LabeledSlider(
-            self._scroll, "Density", 1, 10, DEFAULTS["density"], steps=9, fmt="{:.0f}"
+            self._scroll, "Density", config.DENSITY_MIN, config.DENSITY_MAX,
+            DEFAULTS["density"], steps=config.DENSITY_MAX - config.DENSITY_MIN,
+            fmt="{:.0f}", command=self._changed,
         )
         self._add(self.density_slider)
 
@@ -96,6 +108,7 @@ class Sidebar(ctk.CTkFrame):
         self.charset_menu = ctk.CTkOptionMenu(
             self._scroll,
             values=charset_names(),
+            command=self._changed,
             font=theme.mono(12),
             dropdown_font=theme.mono(12),
             fg_color=theme.SURFACE_ALT,
@@ -113,16 +126,19 @@ class Sidebar(ctk.CTkFrame):
         # Tone
         self._add_section("Tone")
         self.brightness_slider = LabeledSlider(
-            self._scroll, "Brightness", -100, 100, DEFAULTS["brightness"], steps=200, fmt="{:+.0f}"
+            self._scroll, "Brightness", -tone, tone, DEFAULTS["brightness"],
+            steps=2 * tone, fmt="{:+.0f}", command=self._changed,
         )
         self._add(self.brightness_slider)
         self.contrast_slider = LabeledSlider(
-            self._scroll, "Contrast", -100, 100, DEFAULTS["contrast"], steps=200, fmt="{:+.0f}"
+            self._scroll, "Contrast", -tone, tone, DEFAULTS["contrast"],
+            steps=2 * tone, fmt="{:+.0f}", command=self._changed,
         )
         self._add(self.contrast_slider)
         self.invert_switch = ctk.CTkSwitch(
             self._scroll,
             text="Invert brightness",
+            command=self._changed,
             font=theme.mono(12),
             text_color=theme.TEXT,
             fg_color=theme.BORDER,
@@ -143,6 +159,7 @@ class Sidebar(ctk.CTkFrame):
         seg = ctk.CTkSegmentedButton(
             self._scroll,
             values=values,
+            command=self._changed,
             font=theme.mono(12),
             fg_color=theme.SURFACE_ALT,
             selected_color=theme.ACCENT_DIM,
@@ -170,10 +187,16 @@ class Sidebar(ctk.CTkFrame):
         return ConversionSettings(
             width=int(round(self.width_slider.get())),
             charset=self.charset_menu.get(),
+            density=int(round(self.density_slider.get())),
+            brightness=int(round(self.brightness_slider.get())),
+            contrast=int(round(self.contrast_slider.get())),
+            invert=bool(self.invert_switch.get()),
+            light_theme=self.theme_selector.get() == "Light",
+            colour=self.colour_selector.get() == "Colour",
         )
 
     def reset_defaults(self) -> None:
-        """Restore every control to its default value."""
+        """Restore every control to its default value (does not fire on_change)."""
         self.width_slider.set(DEFAULTS["width"])
         self.density_slider.set(DEFAULTS["density"])
         self.charset_menu.set(DEFAULTS["charset"])
